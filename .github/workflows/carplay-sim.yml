@@ -1,0 +1,82 @@
+# Runs the app in the iPhone simulator with its CarPlay screen open and keeps
+# pictures of it. For trying the car's side of the app without a car or a Mac.
+name: CarPlay simulator
+
+on:
+  push:
+    branches: [carplay-sim]
+
+permissions:
+  contents: read
+
+jobs:
+  sim:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 27
+        run: |
+          xcode="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)"
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - run: |
+          rustup target add aarch64-apple-darwin aarch64-apple-ios-sim
+          brew install xcodegen cliclick
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.konan
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.cargo/registry
+            ~/.cargo/git
+            native-core/target
+          key: sim-${{ runner.os }}-${{ hashFiles('native-core/Cargo.lock', '*.gradle.kts', 'shared/*.gradle.kts') }}
+
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          mkdir -p out
+          CONFIG=debug ./scripts/build-shared-framework.sh
+          NATIVE_TARGETS="aarch64-apple-darwin aarch64-apple-ios-sim" ./scripts/build-native-core.sh
+          xcodegen generate --spec AppleApp/project.yml
+          /usr/libexec/PlistBuddy -c 'Add :com.apple.developer.carplay-audio bool true' AppleApp/BitChord.entitlements
+          xcodebuild -project AppleApp/BitChord.xcodeproj -scheme BitChord -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim \
+            CODE_SIGN_IDENTITY=- build 2>&1 | tee out/build.log | grep -E "error:|\*\* " || { tail -60 out/build.log; exit 1; }
+
+      - name: Open the car's screen
+        run: |
+          set -x
+          app="$(find build/sim/Build/Products -maxdepth 2 -name BitChord.app | head -1)"
+          id="$(xcrun simctl list devices available | grep -E 'iPhone' | head -1 | grep -oE '[0-9A-F-]{36}')"
+          xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" -b | tail -1
+          xcrun simctl install "$id" "$app"
+          open -a "$(xcode-select -p)/Applications/Simulator.app"; sleep 25
+          xcrun simctl launch "$id" app.bitchord.BitChord; sleep 20
+          xcrun simctl io "$id" screenshot out/phone.png || true
+          osascript -e 'tell application "System Events" to tell process "Simulator"' -e 'set frontmost to true' -e 'delay 1' \
+            -e 'click menu item "CarPlay" of menu 1 of menu item "External Displays" of menu 1 of menu bar item "I/O" of menu bar 1' -e 'end tell' > out/click.txt 2>&1 || true
+          sleep 20
+          osascript -e 'tell application "System Events" to tell process "Simulator" to get {name, position, size} of every window' > out/windows.txt 2>&1 || true
+          xcrun simctl io "$id" enumerate > out/displays.txt 2>&1 || true
+          xcrun simctl io "$id" screenshot --display=external out/car-home.png || true
+          screencapture -x out/desktop.png || true
+          [ -x scripts/drive-carplay-sim.sh ] && scripts/drive-carplay-sim.sh "$id" out || true
+          cp ~/Library/Logs/DiagnosticReports/BitChord* out/ 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: carplay-sim
+          path: out
+          retention-days: 3
