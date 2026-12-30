@@ -22,7 +22,7 @@ extension CarPlayCoordinator: CPNowPlayingTemplateObserver {
         template.isUpNextButtonEnabled = !controller.queue.isEmpty
         template.isAlbumArtistButtonEnabled = controller.current?.videoId != nil
         template.updateNowPlayingButtons(buttons)
-        upNext?.show(upNextBlocks())
+        if upNext != nil, upNextDrawn != upNextKey { drawUpNext() }
         updateUpNextBar()
     }
 
@@ -67,13 +67,22 @@ extension CarPlayCoordinator: CPNowPlayingTemplateObserver {
             isCurrent: { _ in false }, load: { [weak self] in self?.upNextBlocks() ?? [] }
         )
         upNext = list
-        list.show(upNextBlocks())
+        drawUpNext()
         updateUpNextBar()
         await push(list.template)
     }
 
+    private var upNextKey: [String] {
+        controller.queue.dropFirst(controller.playingIndex + 1).map { "\($0.fromAutoplay)|\($0.id)" }
+    }
+
+    private func drawUpNext() {
+        upNextDrawn = upNextKey
+        upNext?.show(upNextBlocks())
+    }
+
     private func upNextBlocks() -> [CarBlock] {
-        let next = controller.queue.enumerated().dropFirst(controller.playingIndex + 1)
+        let next = Array(controller.queue.enumerated()).dropFirst(controller.playingIndex + 1)
         guard !next.isEmpty else { return [] }
         func item(_ index: Int, _ entry: QueueEntry) -> CarItem {
             CarItem(

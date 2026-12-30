@@ -8,29 +8,30 @@ extension CarPlayCoordinator {
     // MARK: Tabs
 
     func homeBlocks() async throws -> [CarBlock] {
-        var page = try await InnertubeFeed.shared.home()
+        let page = try await InnertubeFeed.shared.home()
         var shelves = page.shelves
         // The first answer is a few shelves; the phone asks for more on scroll.
         if shelves.count < 6, let token = page.continuation, !token.isEmpty,
            let more = try? await InnertubeFeed.shared.moreHome(token: token) {
-            page = more
             shelves += more.shelves
         }
         return covers(shelves, preferTrack: true)
     }
 
     func newBlocks() async throws -> [CarBlock] {
-        async let moods = try? InnertubeFeed.shared.moodAndGenres()
-        let shelves = try await InnertubeFeed.shared.explore().shelves
-        return covers(shelves) + (await moods ?? []).map { section in
-            .rows(header: section.title.localizedLabel, items: section.items.map { mood in
-                CarItem(title: mood.title, opensPage: true) { [weak self] in
-                    await self?.open(mood.title) { [weak self] in
-                        let shelves = try await InnertubeFeed.shared.moodGenreShelves(browseId: mood.browseId, params: mood.params)
-                        return self?.covers(shelves) ?? []
-                    }
-                }
-            })
+        var blocks = covers(try await InnertubeFeed.shared.explore().shelves)
+        for section in (try? await InnertubeFeed.shared.moodAndGenres()) ?? [] {
+            blocks.append(.rows(header: section.title.localizedLabel, items: section.items.map(moodItem)))
+        }
+        return blocks
+    }
+
+    private func moodItem(_ mood: MoodGenre) -> CarItem {
+        CarItem(title: mood.title, opensPage: true) { [weak self] in
+            await self?.open(mood.title) { [weak self] in
+                let shelves = try await InnertubeFeed.shared.moodGenreShelves(browseId: mood.browseId, params: mood.params)
+                return self?.covers(shelves) ?? []
+            }
         }
     }
 
@@ -38,10 +39,12 @@ extension CarPlayCoordinator {
         guard auth.signedIn else { return [signInBlock] }
         let cards = try await InnertubeFeed.shared.madeForYou().flatMap(\.items)
         let mixes = RadioMixGrouping.group(cards.map { RadioMix(item: $0, englishTitle: $0.title) })
-        return covers([
+        var shelves = [
             FeedShelf(title: String(localized: "Stations for You"), items: mixes.stations.map(\.item)),
             FeedShelf(title: String(localized: "Your Mixes"), items: mixes.yours.map(\.item)),
-        ] + mixes.moods.map { FeedShelf(title: $0.name, items: $0.items.map(\.item)) }, startsMixes: true)
+        ]
+        shelves += mixes.moods.map { mood in FeedShelf(title: mood.name, items: mood.items.map(\.item)) }
+        return covers(shelves, startsMixes: true)
     }
 
     func libraryBlocks() async -> [CarBlock] {
@@ -76,7 +79,7 @@ extension CarPlayCoordinator {
             rows.append(CarItem(title: String(localized: "On This Device"), art: .symbol("iphone"), opensPage: true) { [weak self] in
                 let title = String(localized: "On This Device")
                 await self?.open(title) { [weak self] in
-                    self?.songBlocks(LocalLibrary.shared.tracks.map(QueueEntry.from), context: title, contextID: "local:songs") ?? []
+                    self?.songBlocks(LocalLibrary.shared.tracks.map { QueueEntry.from($0) }, context: title, contextID: "local:songs") ?? []
                 }
             })
         }
@@ -164,7 +167,7 @@ extension CarPlayCoordinator {
         let title = String(localized: "Recent Searches")
         await open(title) { [weak self] in
             let items = RecentSearchStore.load().compactMap { recent -> CarItem? in
-                let art = CarArt(url: recent.artworkUrl, round: recent.entityType == "ARTIST")
+                let art = CarArt(url: recent.artworkUrl, round: recent.entityType.uppercased() == "ARTIST")
                 switch recent.entityType.uppercased() {
                 case "TRACK":
                     let entry = QueueEntry.youtube(

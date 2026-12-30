@@ -19,9 +19,12 @@ final class CarPlayCoordinator: NSObject {
     private var explore: CarPlayList!
     private var radio: CarPlayList!
     private var library: CarPlayList!
+    private var tabs: [CarPlayList] { [home, explore, radio, library].compactMap { $0 } }
     /// Lists pushed over the tabs, forgotten once they leave the screen's stack.
     private var pushed: [CarPlayList] = []
     var upNext: CarPlayList?
+    /// The queue the list above was drawn from.
+    var upNextDrawn: [String] = []
     private var active = false
     private var seenEpoch = 0
     private var seenConnected = true
@@ -58,29 +61,30 @@ final class CarPlayCoordinator: NSObject {
 
     func stop() {
         active = false
-        ([home, explore, radio, library] + pushed + [upNext]).forEach { $0?.stop() }
+        (tabs + pushed).forEach { $0.stop() }
+        upNext?.stop()
         pushed = []
         upNext = nil
         stopNowPlaying()
     }
 
     private func buildTabs() {
-        home = list(String(localized: "Home")) { [unowned self] in try await homeBlocks() }
-        explore = list(String(localized: "New")) { [unowned self] in try await newBlocks() }
+        home = list(String(localized: "Home")) { [weak self] in try await self?.homeBlocks() ?? [] }
+        explore = list(String(localized: "New")) { [weak self] in try await self?.newBlocks() ?? [] }
         radio = list(
             String(localized: "Radio"),
             emptyText: String(localized: "No mixes yet. Keep listening and YouTube Music will make some for you.")
-        ) { [unowned self] in try await radioBlocks() }
-        library = list(String(localized: "Library")) { [unowned self] in await libraryBlocks() }
-        let tabs: [(CarPlayList, String)] = [
+        ) { [weak self] in try await self?.radioBlocks() ?? [] }
+        library = list(String(localized: "Library")) { [weak self] in await self?.libraryBlocks() ?? [] }
+        let marked: [(CarPlayList, String)] = [
             (home, "house.fill"), (explore, "square.grid.2x2.fill"),
             (radio, "dot.radiowaves.left.and.right"), (library, "music.note.list"),
         ]
-        for (list, symbol) in tabs {
+        for (list, symbol) in marked {
             list.template.tabTitle = list.template.title
             list.template.tabImage = UIImage(systemName: symbol)
         }
-        let bar = CPTabBarTemplate(templates: tabs.prefix(CPTabBarTemplate.maximumTabCount).map(\.0.template))
+        let bar = CPTabBarTemplate(templates: tabs.prefix(CPTabBarTemplate.maximumTabCount).map(\.template))
         bar.delegate = self
         interface.setRootTemplate(bar, animated: false, completion: nil)
     }
@@ -127,7 +131,7 @@ final class CarPlayCoordinator: NSObject {
     }
 
     private func playerChanged() {
-        ([home, explore, radio, library] + pushed).forEach { $0?.markPlaying() }
+        (tabs + pushed).forEach { $0.markPlaying() }
         refreshNowPlaying()
     }
 
@@ -149,7 +153,6 @@ final class CarPlayCoordinator: NSObject {
     private func sessionChanged() {
         let connected = NetworkQuality.shared.connected
         defer { seenEpoch = auth.sessionEpoch; seenConnected = connected }
-        let tabs: [CarPlayList] = [home, explore, radio, library]
         if auth.sessionEpoch != seenEpoch {
             tabs.forEach { $0.reload(clearing: true) }
         } else if connected, !seenConnected {
@@ -193,7 +196,7 @@ final class CarPlayCoordinator: NSObject {
     }
 
     func openPage(browseId: String, title: String) async {
-        await open(title) { [unowned self] in try await pageBlocks(browseId: browseId, title: title) }
+        await open(title) { [weak self] in try await self?.pageBlocks(browseId: browseId, title: title) ?? [] }
     }
 
     // MARK: Playing
@@ -214,7 +217,7 @@ final class CarPlayCoordinator: NSObject {
 
 extension CarPlayCoordinator: CPTabBarTemplateDelegate {
     func tabBarTemplate(_ tabBarTemplate: CPTabBarTemplate, didSelect selectedTemplate: CPTemplate) {
-        [home, explore, radio, library].first { $0?.template === selectedTemplate }??.refreshIfNeeded()
+        tabs.first { $0.template === selectedTemplate }?.refreshIfNeeded()
     }
 }
 
