@@ -93,7 +93,9 @@ extension PlaybackController {
             id: current.id, title: current.title, artist: current.artist,
             album: current.albumName, albumId: current.albumId, artistId: current.artistId,
             art: current.thumbnailUrl, duration: duration
-        )
+        ) { plays in
+            AutoDownload.playCounted(current, plays: plays)
+        }
     }
 
     func pauseForBackground() {

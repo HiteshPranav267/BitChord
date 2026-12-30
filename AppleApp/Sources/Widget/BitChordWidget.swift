@@ -82,9 +82,21 @@ struct MediaWidgetView: View {
             HStack(spacing: 0) {
                 cover(radius: 10)
                 Spacer(minLength: 6)
+                // Two targets and no logo: in CarPlay this widget is all there is
+                // to press, and skipping is what a driver reaches for.
                 VStack(alignment: .trailing, spacing: 0) {
-                    mark(18)
-                    Spacer(minLength: 0)
+                    Button(intent: WidgetTransportIntent(command: "next")) {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .frame(width: 34, height: 34)
+                            .background(.white.opacity(0.2), in: .circle)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(entry.canNext ? 1 : 0.35)
+                    .disabled(!entry.canNext)
+                    .accessibilityLabel("Next")
+                    Spacer(minLength: 6)
                     Button(intent: WidgetTransportIntent(command: "toggle")) {
                         playGlyph
                             .font(.system(size: 14, weight: .bold))

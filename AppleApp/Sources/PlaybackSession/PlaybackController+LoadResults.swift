@@ -346,6 +346,8 @@ extension PlaybackController {
         // What follows has changed, and the widget's buttons with it.
         widgetPublisher.publish(entry: current, isPlaying: isPlaying, canNext: canPlayNext, canPrevious: canPlayPrevious)
         guard !sleepAfterTrack else { return }
+        // A repeating passage has no next song to prepare.
+        if let loop = abLoop, loop.end != nil, loop.entryID == current?.id { return }
         if dolbyRenderer != nil {
             nowPlaying.updateCommands(canNext: nextEntry != nil, canPrevious: current != nil, canSeek: duration > 0)
             return

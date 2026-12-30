@@ -98,6 +98,8 @@ targets:
       - sdk: MusicUnderstanding.framework
         weak: true
       - sdk: Speech.framework
+      - sdk: CarPlay.framework
+        destinationFilters: [iOS]
       - sdk: NetFS.framework
         destinationFilters: [macOS]
       - package: Sparkle
@@ -164,6 +166,17 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         UILaunchScreen: {}
+        # The car's screen is a second scene beside the phone's window, which
+        # needs multiple scenes. iPad has no CarPlay and keeps its one window.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            CPTemplateApplicationSceneSessionRoleApplication:
+              - UISceneClassName: CPTemplateApplicationScene
+                UISceneConfigurationName: CarPlay
+                UISceneDelegateClassName: BitChordCarPlaySceneDelegate
+        UIApplicationSceneManifest~ipad:
+          UIApplicationSupportsMultipleScenes: false
         NSMotionUsageDescription: BitChord uses headphone motion to keep its spatial effect anchored when you turn your head.
         NSPhotoLibraryAddUsageDescription: BitChord saves the lyric share cards you choose to add to Photos.
         NSSpeechRecognitionUsageDescription: BitChord uses on-device speech recognition to align fetched lyrics with the playing audio. Audio is not sent to a server for alignment.

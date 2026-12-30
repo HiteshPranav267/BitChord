@@ -277,6 +277,10 @@ struct BitChordApp: App {
                             let hasVisibleWindow = NSApp.windows.contains { $0.isVisible }
                             guard NSApp.isHidden || (!NSApp.isActive && hasVisibleWindow) else { return }
                             #endif
+                            #if os(iOS)
+                            // The car's screen is still in front.
+                            guard !CarPlaySceneDelegate.connected else { return }
+                            #endif
                             controller.pauseForBackground()
                         }
                     } else if phase == .active {
@@ -623,6 +627,53 @@ final class AppModel {
             }
             showPageFromPlayer(.detail(browseId: browseId, title: name))
         }
+    }
+
+    /// Whether a song can be asked for its album: by the link it came with, or
+    /// by looking the song up.
+    static func mayHaveAlbum(_ entry: QueueEntry) -> Bool {
+        entry.albumId?.isEmpty == false || (entry.videoId.map { !$0.isEmpty } ?? false)
+    }
+
+    /// Open the album a song is on.
+    ///
+    /// YouTube leaves the album link out of many rows (autoplay, history, Home's
+    /// cards), and the menu used to hide Open Album for all of those (#33). The
+    /// link is looked up instead: from the song itself, then from its search row.
+    @MainActor
+    func openAlbum(of entry: QueueEntry, notFound: @escaping @MainActor () -> Void) {
+        if let albumId = entry.albumId, !albumId.isEmpty {
+            openPage(browseId: albumId, title: entry.albumName ?? String(localized: "Album"))
+            return
+        }
+        Task { @MainActor in
+            if let album = await Self.lookUpAlbum(of: entry) {
+                openPage(browseId: album.id, title: album.name ?? entry.albumName ?? String(localized: "Album"))
+            } else {
+                notFound()
+            }
+        }
+    }
+
+    @MainActor
+    static func lookUpAlbum(of entry: QueueEntry) async -> (id: String, name: String?)? {
+        if let id = entry.albumId, !id.isEmpty { return (id, entry.albumName) }
+        if let videoId = entry.videoId, !videoId.contains(":"),
+           let song = await PlaylistSuggestions.song(videoId: videoId), let id = song.albumId, !id.isEmpty {
+            return (id, song.albumName)
+        }
+        let artist = CreditedArtists.split(entry.artist, primaryArtistId: nil).first?.name ?? entry.artist
+        let hits = (try? await InnertubeSearch.shared.search("\(entry.title) \(artist)", scope: "songs")) ?? []
+        func folded(_ text: String) -> String {
+            text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).trimmingCharacters(in: .whitespaces)
+        }
+        // Only the same song will do: another's album would be the wrong page.
+        let match = hits.first { $0.videoId == entry.videoId && $0.albumId?.isEmpty == false }
+            ?? hits.first {
+                $0.albumId?.isEmpty == false && folded($0.title) == folded(entry.title)
+                    && !artist.isEmpty && folded($0.resolvedArtist).contains(folded(artist))
+            }
+        return match.flatMap { hit in hit.albumId.map { ($0, hit.albumName) } }
     }
 
     /// Open a browse page: an album from the player's title, or a page named

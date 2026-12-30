@@ -232,6 +232,7 @@ final class ListeningStore {
     /// When each song was last played in the closed months, whose files no
     /// longer change.
     private var pastLastPlayed: (months: [String], times: [String: Double])?
+    private var pastPlays: (months: [String], plays: [String: Int])?
     private var tasteCache: (at: Date, genres: Int, summary: ReplaySummary)?
     /// All-time v1 mirror (tracks + ISO day keys).
     private var bucket: Bucket
@@ -268,7 +269,7 @@ final class ListeningStore {
     func onSample(
         id: String, title: String, artist: String, album: String?,
         albumId: String?, artistId: String?, art: String?, duration: Double,
-        at now: Date = Date()
+        at now: Date = Date(), onPlayCounted: ((Int) -> Void)? = nil
     ) {
         if id != currentId {
             currentId = id
@@ -293,6 +294,19 @@ final class ListeningStore {
             playedMs: playedMs, countsAsPlay: counts, at: now
         )
         persist()
+        if counts, let onPlayCounted { onPlayCounted(totalPlays(of: id)) }
+    }
+
+    /// Every counted play of a song on this device. The months behind this one
+    /// do not change, so they are read once.
+    func totalPlays(of id: String) -> Int {
+        let past = Self.monthFiles().filter { $0 != open.key }
+        if pastPlays?.months != past {
+            var plays: [String: Int] = [:]
+            for track in past.compactMap(Self.readMonth).flatMap(\.tracks) { plays[track.id, default: 0] += track.plays }
+            pastPlays = (past, plays)
+        }
+        return (pastPlays?.plays[id] ?? 0) + (open.tracks[id]?.plays ?? 0)
     }
 
     func onStopped() {
@@ -898,6 +912,7 @@ final class ListeningStore {
         }
         bucket = rebuilt
         pastLastPlayed = nil
+        pastPlays = nil
         tasteCache = nil
         let nowKey = Self.monthKey()
         open = Self.readMonth(nowKey).map(OpenBucket.from) ?? OpenBucket(key: nowKey)

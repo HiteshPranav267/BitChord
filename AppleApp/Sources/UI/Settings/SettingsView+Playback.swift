@@ -46,6 +46,22 @@ extension SettingsView {
             ))
         }
         #endif
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            rows.row("CarPlay", "car", "driving", "dashboard") {
+                VStack(alignment: .leading, spacing: 4) {
+                    LabeledContent("CarPlay") {
+                        Text(CarPlayPermission.granted ? "Available" : "Not in This Copy")
+                    }
+                    Text(CarPlayPermission.granted
+                        ? "BitChord appears on your car's screen when your iPhone is connected."
+                        : "This copy was signed without Apple's CarPlay permission, so its icon can't appear in the car. The car's Now Playing screen, Siri and, on iOS 26 or later, the BitChord widget still work.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        #endif
         rows.row("Auto-play on Bluetooth", "bluetooth", "auto", "play", "headphones", "speaker", "connect") {
             SettingsToggle("Auto-play on Bluetooth", detail: "Resumes playback when Bluetooth headphones or a speaker connect, unless you paused it yourself. While BitChord is open or in the background.", isOn: Binding(
                 get: { PlatformSettings.shared.getBoolean(key: "autoplay_on_bluetooth", default: false) },

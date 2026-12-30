@@ -65,7 +65,7 @@ jobs:
           xcodegen generate --spec AppleApp/project.yml
           version="$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)"/\1/p' AppleApp/project.yml | head -1)"
           export BITCHORD_BUILD_REVISION="$(git rev-parse --short=12 HEAD)"
-          scripts/package-ios-ipa.sh "$version" --output-dir build/ipa 2>&1 | tee build/ipa-build.log | grep -E "error:|warning: .*CarPlay|\*\* |Created|^Error" || { tail -60 build/ipa-build.log; exit 1; }
+          scripts/package-ios-ipa.sh "$version" --carplay --output-dir build/ipa 2>&1 | tee build/ipa-build.log | grep -E "error:|warning: .*CarPlay|\*\* |Created|^Error" || { tail -60 build/ipa-build.log; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:

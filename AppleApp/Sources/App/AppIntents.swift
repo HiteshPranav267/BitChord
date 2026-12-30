@@ -125,7 +125,7 @@ enum BitChordIntentError: LocalizedError {
         case .nothingPlaying:
             String(localized: "Nothing is playing in BitChord.")
         case .signedOut:
-            String(localized: "Sign in to BitChord to like songs.")
+            String(localized: "Sign in to BitChord first.")
         case .noResults(let query):
             String(localized: "BitChord couldn't find a song for “\(query)”.")
         case .refused(let message):
@@ -286,6 +286,35 @@ enum AppIntentActions {
         return song.title
     }
 
+    static func playLikedMusic() async throws {
+        await AppServices.shared.waitUntilReady()
+        guard AppServices.shared.auth.signedIn else { throw BitChordIntentError.signedOut }
+        try await playCollection(browseId: "VLLM", title: String(localized: "Liked Music"), shuffled: true)
+    }
+
+    /// The first of the "Mixed for you" stations: My Supermix, when there is one.
+    static func playMyMix() async throws -> String {
+        await AppServices.shared.waitUntilReady()
+        guard AppServices.shared.auth.signedIn else { throw BitChordIntentError.signedOut }
+        let cards = try await InnertubeFeed.shared.madeForYou().flatMap(\.items)
+        let sections = RadioMixGrouping.group(cards.map { RadioMix(item: $0, englishTitle: $0.title) })
+        let title = String(localized: "My Mix")
+        guard let mix = (sections.stations + sections.yours).first(where: { $0.item.browseId?.isEmpty == false })?.item,
+              let browseId = mix.browseId else { throw BitChordIntentError.noResults(title) }
+        try await playCollection(browseId: browseId, title: mix.title, shuffled: false)
+        return mix.title
+    }
+
+    private static func playCollection(browseId: String, title: String, shuffled: Bool) async throws {
+        let page = try await InnertubeDetail.shared.browse(browseId: browseId)
+        let entries = page.songs.map { $0.asEntry(fallbackArt: page.thumbnailUrl) }
+        guard !entries.isEmpty else { throw BitChordIntentError.noResults(title) }
+        AppServices.shared.controller.play(
+            entries, context: title, contextID: browseId, shuffleRequested: shuffled, shuffleStart: shuffled,
+            boundedContext: true, continuationToken: page.continuation
+        )
+    }
+
     /// Open Search with the term already in the field — the same request shape a
     /// `bitchord://search` link makes, so both roads end in the same place.
     static func search(query: String) throws -> String {
@@ -371,13 +400,14 @@ struct PlayPauseIntent: AudioPlaybackIntent {
     }
 }
 
-/// Play a song by name. The app opens because the match is a guess — the player
-/// and the queue are where a listener checks it — and because a cold launch's
-/// stream wiring settles behind the first window.
-struct PlaySongIntent: AppIntent {
+/// Play a song by name, without opening the app: in a car or with the phone
+/// locked there is no app to open, and asking for it made Siri refuse. The
+/// system starts the app in the background and lets it play from there;
+/// `AppServices.wire` is all a stream needs, with or without a window.
+struct PlaySongIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Play a Song"
     static var description = IntentDescription("Search BitChord for a song and start playing it.")
-    static var openAppWhenRun = true
+    static var openAppWhenRun = false
 
     @Parameter(title: "Song", requestValueDialog: "Which song?")
     var song: SongEntity
@@ -391,6 +421,30 @@ struct PlaySongIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let title = try await AppIntentActions.play(song: song)
         return .result(dialog: "Playing \(title) in BitChord")
+    }
+}
+
+/// Shuffle Liked Music, hands-free.
+struct PlayLikedMusicIntent: AudioPlaybackIntent {
+    static var title: LocalizedStringResource = "Play Liked Music"
+    static var description = IntentDescription("Shuffle the songs you liked.")
+    static var openAppWhenRun = false
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        try await AppIntentActions.playLikedMusic()
+        return .result(dialog: "Playing your liked music")
+    }
+}
+
+/// Play the listener's own mix, hands-free.
+struct PlayMyMixIntent: AudioPlaybackIntent {
+    static var title: LocalizedStringResource = "Play My Mix"
+    static var description = IntentDescription("Play the mix YouTube Music made for you.")
+    static var openAppWhenRun = false
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let title = try await AppIntentActions.playMyMix()
+        return .result(dialog: "Playing \(title)")
     }
 }
 
@@ -485,6 +539,24 @@ struct BitChordShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Play a Song",
             systemImageName: "play.fill"
+        )
+        AppShortcut(
+            intent: PlayLikedMusicIntent(),
+            phrases: [
+                "Play my liked music in \(.applicationName)",
+                "Play my likes on \(.applicationName)"
+            ],
+            shortTitle: "Play Liked Music",
+            systemImageName: "heart.circle.fill"
+        )
+        AppShortcut(
+            intent: PlayMyMixIntent(),
+            phrases: [
+                "Play my mix in \(.applicationName)",
+                "Play my mix on \(.applicationName)"
+            ],
+            shortTitle: "Play My Mix",
+            systemImageName: "dot.radiowaves.left.and.right"
         )
         AppShortcut(
             intent: PlayPauseIntent(),

@@ -519,6 +519,9 @@ final class PlaybackController {
     var sleepTask: Task<Void, Never>?
     var sleepSecondsRemaining: Int?
     var sleepAfterTrack = false
+    /// The passage being repeated, if one is set. See PlaybackController+ABLoop.
+    var abLoop: ABLoop?
+    @ObservationIgnored var abLoopTask: Task<Void, Never>?
     /// The track a receiver was last heard starting, and how many in a row it
     /// has refused. See `PlaybackController+Cast.swift`.
     @ObservationIgnored var receiverAnnouncedId: String?

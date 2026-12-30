@@ -21,6 +21,15 @@ extension SettingsView {
         rows.row("Download Liked Songs", "liked", "likes", "heart", "automatic") {
             DownloadLikedSongsToggle()
         }
+        rows.row("Download Songs You Replay", "auto download", "automatic", "plays", "offline", "repeat") {
+            SettingsPicker("Download Songs You Replay", selection: Binding(
+                get: { AutoDownload.threshold }, set: { AutoDownload.threshold = $0 }
+            )) {
+                ForEach(AutoDownload.choices, id: \.self) { plays in
+                    if plays == 0 { Text("Off").tag(0) } else { Text("After \(plays) Plays").tag(plays) }
+                }
+            }
+        }
         rows.row("Keep Playlists Updated", "sync", "playlists", "automatic", "new songs") {
             KeepPlaylistsUpdatedToggle()
         }

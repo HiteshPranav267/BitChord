@@ -123,9 +123,11 @@ struct SongActionButtons: View {
                 }
             }
         }
-        if let albumId = entry.albumId {
+        if AppModel.mayHaveAlbum(entry) {
             Button("Open Album", systemImage: "square.stack") {
-                appModel.openPage(browseId: albumId, title: entry.albumName ?? String(localized: "Album"))
+                appModel.openAlbum(of: entry) {
+                    toast.show(String(localized: "Couldn't find this song's album"), kind: .failure)
+                }
             }
         }
         OpenArtistAction(artist: entry.artist, artistId: entry.artistId)
@@ -339,11 +341,13 @@ struct NowPlayingMorePopover: View {
                 }
 
                 // Navigation.
-                if entry.albumId != nil || entry.artistId != nil {
+                if AppModel.mayHaveAlbum(entry) || entry.artistId != nil {
                     Divider().padding(.vertical, 4)
-                    if let albumId = entry.albumId {
+                    if AppModel.mayHaveAlbum(entry) {
                         popoverRow("Open Album", systemImage: "square.stack") {
-                            appModel.openPage(browseId: albumId, title: entry.albumName ?? String(localized: "Album"))
+                            appModel.openAlbum(of: entry) {
+                                toast.show(String(localized: "Couldn't find this song's album"), kind: .failure)
+                            }
                         }
                     }
                     // A collaboration credits several artists; a flat popover
@@ -668,9 +672,11 @@ struct NowPlayingMoreMenuContent: View {
         Divider()
 
         // Navigation.
-        if let albumId = entry.albumId {
+        if AppModel.mayHaveAlbum(entry) {
             Button("Open Album", systemImage: "square.stack") {
-                appModel.openPage(browseId: albumId, title: entry.albumName ?? String(localized: "Album"))
+                appModel.openAlbum(of: entry) {
+                    toast.show(String(localized: "Couldn't find this song's album"), kind: .failure)
+                }
             }
         }
         OpenArtistAction(artist: entry.artist, artistId: entry.artistId)
@@ -679,7 +685,7 @@ struct NowPlayingMoreMenuContent: View {
                 SongInfoPresenter.shared.show(entry)
             }
         }
-        if entry.albumId != nil || entry.artistId != nil {
+        if AppModel.mayHaveAlbum(entry) || entry.artistId != nil {
             Divider()
         }
 
@@ -703,6 +709,9 @@ struct NowPlayingMoreMenuContent: View {
         }
         Button("Speed & Pitch…", systemImage: "gauge.with.needle") {
             DispatchQueue.main.async { showSpeedPitch = true }
+        }
+        if entry.id == controller.current?.id {
+            ABLoopMenu()
         }
         if !controller.displayedLyrics.isEmpty {
             Button("Lyrics Offset…", systemImage: "text.quote") {
@@ -1420,6 +1429,48 @@ struct PlaylistPickerView: View {
     private struct CreatedPlaylist: Decodable {
         let playlistId: String
         let failed: Int
+    }
+}
+
+/// Repeat a passage of the playing song: choose where it starts, then where it
+/// ends.
+struct ABLoopMenu: View {
+    @Environment(PlaybackController.self) private var controller
+    @Environment(ToastCenter.self) private var toast
+
+    private var loop: ABLoop? {
+        controller.abLoop.flatMap { $0.entryID == controller.current?.id ? $0 : nil }
+    }
+
+    var body: some View {
+        Menu {
+            Button("Set Start (A) Here", systemImage: "a.circle") {
+                controller.setLoopStart()
+                toast.show(String(localized: "Loop starts at \(Self.time(controller.abLoop?.start))"), kind: .info)
+            }
+            if loop != nil {
+                Button("Set End (B) Here", systemImage: "b.circle") {
+                    if controller.setLoopEnd() {
+                        toast.show(String(localized: "Repeating \(Self.range(controller.abLoop))"), kind: .info)
+                    } else {
+                        toast.show(String(localized: "The end has to come after the start"), kind: .failure)
+                    }
+                }
+                Button("Clear Loop", systemImage: "xmark.circle", role: .destructive) { controller.clearLoop() }
+            }
+        } label: {
+            if let loop {
+                Label("A–B Loop · \(Self.range(loop))", systemImage: "repeat.circle.fill")
+            } else {
+                Label("A–B Loop", systemImage: "repeat.circle")
+            }
+        }
+    }
+
+    private static func time(_ seconds: Double?) -> String { QueueEntry.formatDuration(seconds ?? 0) }
+    private static func range(_ loop: ABLoop?) -> String {
+        guard let loop else { return "" }
+        return loop.end.map { "\(time(loop.start))–\(time($0))" } ?? "\(time(loop.start))–…"
     }
 }
 

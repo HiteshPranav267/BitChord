@@ -6,10 +6,13 @@ usage() {
 Build an unsigned Release IPA for sideloading or signing with your own team.
 
 Usage:
-  scripts/package-ios-ipa.sh <version> [--output-dir DIR] [--overwrite]
+  scripts/package-ios-ipa.sh <version> [--output-dir DIR] [--overwrite] [--carplay]
 
 The script archives the iOS app with code signing disabled, removes embedded
 provisioning profiles, and writes BitChord-VERSION-buildBUILD-ios-unsigned.ipa.
+
+--carplay also writes a -carplay-unsigned.ipa that asks for Apple's CarPlay audio
+entitlement. Only a profile Apple has granted it to can sign that one.
 USAGE
 }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -20,10 +23,12 @@ version="$1"; shift
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 output_dir="$repo_root/build/release"
 overwrite=0
+carplay=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --output-dir) [[ $# -ge 2 ]] || fail '--output-dir needs a path'; output_dir="$2"; shift 2 ;;
     --overwrite) overwrite=1; shift ;;
+    --carplay) carplay=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) fail "Unknown option: $1" ;;
   esac
@@ -112,4 +117,15 @@ else
   grep -Fq 'code object is not signed at all' "$signature_info" || fail 'could not confirm staged app is unsigned or ad-hoc signed'
 fi
 printf 'Created unsigned IPA: %s\n' "$ipa"
+if [[ "$carplay" -eq 1 ]]; then
+  carplay_ipa="$output_dir/BitChord-$version-build$build_version-ios-carplay-unsigned.ipa"
+  [[ ! -e "$carplay_ipa" || "$overwrite" -eq 1 ]] || fail "IPA already exists: $carplay_ipa (pass --overwrite to replace it)"
+  /usr/libexec/PlistBuddy -c 'Add :com.apple.developer.carplay-audio bool true' "$request" >/dev/null
+  codesign --force --sign - --timestamp=none --entitlements "$request" "$packaged"
+  codesign -d --entitlements :- "$packaged" 2>/dev/null | grep -Fq com.apple.developer.carplay-audio || fail 'the CarPlay IPA does not ask for CarPlay'
+  codesign --verify --deep --strict "$packaged"
+  rm -f "$carplay_ipa"
+  (cd "$stage/package" && /usr/bin/zip -qry "$carplay_ipa" Payload)
+  printf 'Created unsigned CarPlay IPA: %s\n' "$carplay_ipa"
+fi
 printf 'No developer signature or provisioning profile is included. iCloud sync requires signing with your own team and the relevant iCloud capabilities.\n'

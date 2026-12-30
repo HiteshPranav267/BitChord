@@ -262,6 +262,7 @@ extension NowPlayingView {
                 )
             }
             .frame(height: side)
+            .modifier(DoubleTapSkip(enabled: !presents))
             .task(id: presents) {
                 // The card stays for the way back to the cover.
                 if presents { cardMounted = true; return }
