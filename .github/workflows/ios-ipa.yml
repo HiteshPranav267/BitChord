@@ -1,0 +1,81 @@
+# Builds only the unsigned iPhone/iPad IPA, for this fork. The upstream Nightly
+# and Release workflows also build two Mac apps and publish; this one does
+# neither and leaves the IPA as a workflow artifact.
+name: iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [carplay]
+    paths-ignore: ['**.md']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ipa:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 27
+        run: |
+          xcode="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)"
+          [[ -n "$xcode" ]] || { echo "::error::This runner image has no Xcode 27"; ls -d /Applications/Xcode*.app; exit 1; }
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+          xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install tools
+        run: |
+          rustup target add aarch64-apple-darwin aarch64-apple-ios
+          brew install xcodegen
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.konan
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.cargo/registry
+            ~/.cargo/git
+            native-core/target
+          key: ipa-${{ runner.os }}-${{ hashFiles('native-core/Cargo.lock', '*.gradle.kts', 'shared/*.gradle.kts', 'vendor/innertubex/*.gradle.kts', 'vendor/quackjs/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: ipa-${{ runner.os }}-
+
+      - name: Build the shared and native frameworks
+        run: |
+          CONFIG=release ./scripts/build-shared-framework.sh
+          NATIVE_TARGETS="aarch64-apple-darwin aarch64-apple-ios" ./scripts/build-native-core.sh
+
+      - name: Build the IPA
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodegen generate --spec AppleApp/project.yml
+          version="$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)"/\1/p' AppleApp/project.yml | head -1)"
+          export BITCHORD_BUILD_REVISION="$(git rev-parse --short=12 HEAD)"
+          scripts/package-ios-ipa.sh "$version" --output-dir build/ipa 2>&1 | tee build/ipa-build.log | grep -E "error:|warning: .*CarPlay|\*\* |Created|^Error" || { tail -60 build/ipa-build.log; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BitChord-ipa
+          path: build/ipa/*.ipa
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ipa-build-log
+          path: build/ipa-build.log
+          retention-days: 5
